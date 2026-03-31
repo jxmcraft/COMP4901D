@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.db
+models/
+*.npz
+# Browser uploads (keep folder via .gitkeep)
+data/training/uploads/*
+!data/training/uploads/.gitkeep
+data/training/recordings/*
+!data/training/recordings/.gitkeep
