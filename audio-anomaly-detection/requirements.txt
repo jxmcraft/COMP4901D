@@ -1,0 +1,9 @@
+torch
+torchaudio
+numpy
+scipy
+sounddevice
+librosa
+onnxruntime
+matplotlib # for visualizing spectrograms
+tqdm # for progress bars during training
