@@ -103,11 +103,11 @@ def train_predictor() -> None:
 
         avg_loss = epoch_loss / len(dataloader)
         if (epoch + 1) % 5 == 0:
-                print(f"Epoch [{epoch + 1}/{EPOCHS}], Loss: {avg_loss:.6f}")
+            print(f"Epoch [{epoch + 1}/{EPOCHS}], Loss: {avg_loss:.6f}")
 
     os.makedirs("weights", exist_ok=True)
-            torch.save(model.state_dict(), MODEL_OUTPUT_PATH)
-            print(f"Training complete. Model saved to {MODEL_OUTPUT_PATH}")
+    torch.save(model.state_dict(), MODEL_OUTPUT_PATH)
+    print(f"Training complete. Model saved to {MODEL_OUTPUT_PATH}")
 
 
 if __name__ == "__main__":
