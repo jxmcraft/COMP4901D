@@ -5,7 +5,13 @@ import torch.nn as nn
 class MelFramePredictor(nn.Module):
     """Predicts next Mel frame sequence from previous frames."""
 
-    def __init__(self, n_mels=64, hidden_size=128, num_layers=2, dropout=0.1):
+    def __init__(
+        self,
+        n_mels: int = 64,
+        hidden_size: int = 128,
+        num_layers: int = 2,
+        dropout: float = 0.1,
+    ) -> None:
         super().__init__()
         self.lstm = nn.LSTM(
             input_size=n_mels,
@@ -21,7 +27,6 @@ class MelFramePredictor(nn.Module):
             nn.Sigmoid(),
         )
 
-    def forward(self, x):
-        # x: [batch, seq_len, n_mels]
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         y, _ = self.lstm(x)
         return self.head(y)

@@ -1,18 +1,18 @@
 import numpy as np
 from collections import deque
 
+
 class AdaptiveThreshold:
-    """
-    Handles Drift Adaptation using a rolling window of recent normal scores.
-    """
+    """Adaptive thresholding over a rolling history of normal scores."""
+
     def __init__(
         self,
-        window_size=60,
-        z_multiplier=2.0,
-        min_history=8,
-        ema_alpha=0.35,
-        quantile_guard=0.98,
-    ):
+        window_size: int = 60,
+        z_multiplier: float = 2.0,
+        min_history: int = 8,
+        ema_alpha: float = 0.35,
+        quantile_guard: float = 0.98,
+    ) -> None:
         self.window_size = window_size
         self.z_multiplier = z_multiplier
         self.min_history = min_history
@@ -21,27 +21,27 @@ class AdaptiveThreshold:
         self.history = deque(maxlen=window_size)
         self.current_threshold = 0.0
 
-    def update_and_check(self, anomaly_score):
-        """
-        Takes a new anomaly score, updates the baseline if it's normal, 
-        and determines if the current score is an anomaly.
-        """
+    def _bootstrap_threshold(self, anomaly_score: float) -> float:
+        """Compute threshold while history is still warming up."""
+        if len(self.history) > 1:
+            return float(np.quantile(self.history, self.quantile_guard))
+        return anomaly_score * 1.5
+
+    def _target_threshold(self) -> float:
+        """Compute target threshold from current normal-score history."""
+        mean_score = np.mean(self.history)
+        std_score = np.std(self.history) + 1e-6
+        high_quantile = float(np.quantile(self.history, self.quantile_guard))
+        return max(mean_score + (self.z_multiplier * std_score), high_quantile)
+
+    def update_and_check(self, anomaly_score: float) -> tuple[bool, float]:
+        """Update threshold and return (is_anomaly, current_threshold)."""
         if len(self.history) < self.min_history:
-            # We don't have enough history to make a judgment yet.
-            # Add everything to history and assume normal.
             self.history.append(anomaly_score)
-            if len(self.history) > 1:
-                self.current_threshold = float(np.quantile(self.history, self.quantile_guard))
-            else:
-                self.current_threshold = anomaly_score * 1.5
+            self.current_threshold = self._bootstrap_threshold(anomaly_score)
             return False, self.current_threshold
 
-        # Calculate dynamic threshold based on recent history
-        mean_score = np.mean(self.history)
-        std_score = np.std(self.history) + 1e-6 # small epsilon to prevent zero division
-        high_quantile = float(np.quantile(self.history, self.quantile_guard))
-        
-        target_threshold = max(mean_score + (self.z_multiplier * std_score), high_quantile)
+        target_threshold = self._target_threshold()
         if self.current_threshold <= 0:
             self.current_threshold = target_threshold
         else:
@@ -51,11 +51,8 @@ class AdaptiveThreshold:
             )
         
         is_anomaly = anomaly_score > self.current_threshold
-        
-        # DRIFT ADAPTATION CRITICAL RULE:
-        # Only add the score to history if it is NOT an anomaly. 
-        # If we add anomalies to the history, the threshold will spike 
-        # and subsequent anomalies will be ignored (poisoning the baseline).
+
+                # Only normal points are allowed to update baseline history.
         if not is_anomaly:
             self.history.append(anomaly_score)
 
