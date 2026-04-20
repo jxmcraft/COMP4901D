@@ -20,37 +20,47 @@ SCORE_SCALE = 1000.0
 audio_queue = queue.Queue()
 
 
-def audio_callback(indata, frames, time_info, status):
+def audio_callback(indata, frames, time_info, status) -> None:
     if status:
         print(status, flush=True)
     audio_queue.put(indata.copy()[:, 0])
 
 
-def run_pipeline():
-    print("Loading Real-Time Prediction-Error Pipeline...")
-
-    device = torch.device("cpu")
-
-    # 1. Load Model
+def load_predictor_model(device: torch.device) -> MelFramePredictor | None:
+    """Load trained predictor weights, returning None if unavailable."""
     model = MelFramePredictor().to(device)
     try:
         model.load_state_dict(torch.load("weights/predictor.pth", map_location=device))
         model.eval()
         print("Predictor model loaded successfully.")
+        return model
     except FileNotFoundError:
         print("ERROR: weights/predictor.pth not found. Please run train_predictor.py first.")
-        return
+        return None
 
-    criterion = nn.MSELoss()
 
-    # 2. Init Modules
-    drift_monitor = AdaptiveThreshold(
+def build_drift_monitor() -> AdaptiveThreshold:
+    return AdaptiveThreshold(
         window_size=50,
         z_multiplier=1.5,
         min_history=6,
         ema_alpha=0.45,
         quantile_guard=0.95,
     )
+
+
+def run_pipeline() -> None:
+    print("Loading Real-Time Prediction-Error Pipeline...")
+
+    device = torch.device("cpu")
+
+    model = load_predictor_model(device)
+    if model is None:
+        return
+
+    criterion = nn.MSELoss()
+
+    drift_monitor = build_drift_monitor()
     db = DBLogger("logs_predictor.db")
 
     print("Starting audio capture... Press Ctrl+C to stop.")
@@ -66,25 +76,20 @@ def run_pipeline():
                 chunk = audio_queue.get()
                 start_time = time.time()
 
-                # --- Stage 1: Feature Extraction ---
                 mel_spec = extract_mel_spectrogram(chunk, sr=SAMPLE_RATE)
                 mel_spec = pad_or_truncate_spectrogram(mel_spec, fixed_width=32)
 
-                # mel_spec: [n_mels, time_frames] -> seq: [time_frames, n_mels]
                 seq = torch.tensor(mel_spec.T, dtype=torch.float32, device=device)
                 x_seq = seq[:-1].unsqueeze(0)
                 y_true = seq[1:].unsqueeze(0)
 
-                # --- Stage 2: Prediction Inference ---
                 with torch.no_grad():
                     y_pred = model(x_seq)
                     raw_score = criterion(y_pred, y_true).item()
                     anomaly_score = raw_score * SCORE_SCALE
 
-                # --- Stage 3: Drift Adaptation & Alerting ---
                 is_anomaly, current_threshold = drift_monitor.update_and_check(anomaly_score)
 
-                # --- Stage 4: Logging ---
                 processing_time_ms = (time.time() - start_time) * 1000
                 db.log_event(anomaly_score, current_threshold, is_anomaly, processing_time_ms)
 
