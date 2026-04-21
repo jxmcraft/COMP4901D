@@ -7,3 +7,5 @@ librosa
 onnxruntime
 matplotlib # for visualizing spectrograms
 tqdm # for progress bars during training
+streamlit>=1.28
+pandas>=2.0

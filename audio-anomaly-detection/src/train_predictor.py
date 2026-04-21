@@ -1,3 +1,4 @@
+import argparse
 import glob
 import os
 
@@ -69,7 +70,7 @@ class NextFrameDataset(Dataset):
         return torch.from_numpy(self.inputs[idx]), torch.from_numpy(self.targets[idx])
 
 
-def train_predictor() -> None:
+def train_predictor(epochs: int = EPOCHS) -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Training on device: {device}")
 
@@ -84,8 +85,8 @@ def train_predictor() -> None:
     criterion = nn.MSELoss()
     optimizer = optim.Adam(model.parameters(), lr=LEARNING_RATE)
 
-    print("Starting predictor training...")
-    for epoch in range(EPOCHS):
+    print(f"Starting predictor training ({epochs} epochs)...")
+    for epoch in range(epochs):
         epoch_loss = 0.0
         model.train()
 
@@ -102,8 +103,8 @@ def train_predictor() -> None:
             epoch_loss += loss.item()
 
         avg_loss = epoch_loss / len(dataloader)
-        if (epoch + 1) % 5 == 0:
-            print(f"Epoch [{epoch + 1}/{EPOCHS}], Loss: {avg_loss:.6f}")
+        if (epoch + 1) % 5 == 0 or epoch + 1 == epochs:
+            print(f"Epoch [{epoch + 1}/{epochs}], Loss: {avg_loss:.6f}")
 
     os.makedirs("weights", exist_ok=True)
     torch.save(model.state_dict(), MODEL_OUTPUT_PATH)
@@ -111,4 +112,12 @@ def train_predictor() -> None:
 
 
 if __name__ == "__main__":
-    train_predictor()
+    parser = argparse.ArgumentParser(description="Train LSTM next-frame predictor on normal WAV chunks.")
+    parser.add_argument(
+        "--epochs",
+        type=int,
+        default=EPOCHS,
+        help=f"Training epochs (default: {EPOCHS}).",
+    )
+    args = parser.parse_args()
+    train_predictor(epochs=max(1, args.epochs))

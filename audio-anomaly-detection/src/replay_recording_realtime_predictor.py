@@ -7,6 +7,7 @@ import librosa
 import torch
 import torch.nn as nn
 
+from cli_threshold import DEFAULT_PREDICTOR, adaptive_threshold_from_args, register_threshold_argument_group
 from db_logger import DBLogger
 from drift_monitor import AdaptiveThreshold
 from features import extract_mel_spectrogram, pad_or_truncate_spectrogram
@@ -29,7 +30,17 @@ def resolve_input_file(explicit_path: str | None, folder: str) -> str:
     return max(candidates, key=os.path.getmtime)
 
 
-def run_replay(input_file: str, duration_seconds: int, realtime: bool, db_path: str) -> None:
+def run_replay(
+    input_file: str,
+    duration_seconds: int,
+    realtime: bool,
+    db_path: str,
+    fixed_threshold: float | None = None,
+    freeze_after_calls: int | None = None,
+    run_mode: str | None = None,
+    log_material_moves: bool = True,
+    drift_monitor: AdaptiveThreshold | None = None,
+) -> None:
     chunk_samples = int(SAMPLE_RATE * CHUNK_DURATION)
     total_samples = duration_seconds * SAMPLE_RATE
 
@@ -40,13 +51,25 @@ def run_replay(input_file: str, duration_seconds: int, realtime: bool, db_path: 
     model.eval()
     criterion = nn.MSELoss()
 
-    drift_monitor = AdaptiveThreshold(
-        window_size=50,
-        z_multiplier=1.5,
-        min_history=6,
-        ema_alpha=0.45,
-        quantile_guard=0.95,
-    )
+    if run_mode is None:
+        if fixed_threshold is not None:
+            run_mode = "static_fixed"
+        elif freeze_after_calls is not None:
+            run_mode = "static_frozen"
+        else:
+            run_mode = "adaptive"
+
+    if drift_monitor is None:
+        drift_monitor = AdaptiveThreshold(
+            window_size=50,
+            z_multiplier=1.5,
+            min_history=6,
+            ema_alpha=0.45,
+            quantile_guard=0.95,
+            fixed_threshold=fixed_threshold,
+            freeze_after_calls=freeze_after_calls,
+            log_material_moves=log_material_moves,
+        )
     db = DBLogger(db_path)
 
     y, _ = librosa.load(input_file, sr=SAMPLE_RATE)
@@ -88,7 +111,7 @@ def run_replay(input_file: str, duration_seconds: int, realtime: bool, db_path: 
             is_anomaly, current_threshold = drift_monitor.update_and_check(anomaly_score)
 
             processing_time_ms = (time.time() - start_time) * 1000
-            db.log_event(anomaly_score, current_threshold, is_anomaly, processing_time_ms)
+            db.log_event(anomaly_score, current_threshold, is_anomaly, processing_time_ms, run_mode=run_mode)
 
             if not is_anomaly:
                 print(
@@ -142,6 +165,33 @@ def main() -> None:
         default="logs_replay_predictor.db",
         help="SQLite file for replay logs (default: logs_replay_predictor.db).",
     )
+    static = parser.add_mutually_exclusive_group()
+    static.add_argument(
+        "--fixed-threshold",
+        type=float,
+        default=None,
+        help="Non-adaptive mode: compare scores against this constant threshold.",
+    )
+    static.add_argument(
+        "--freeze-after-calls",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Warm up adaptive threshold for N chunks, then freeze (static-frozen baseline).",
+    )
+    parser.add_argument(
+        "--run-mode",
+        type=str,
+        default=None,
+        choices=("adaptive", "static_fixed", "static_frozen"),
+        help="Override run_mode written to SQLite (default: inferred from static flags).",
+    )
+    parser.add_argument(
+        "--no-threshold-delta-log",
+        action="store_true",
+        help="Disable [threshold] material move lines to stderr.",
+    )
+    register_threshold_argument_group(parser, DEFAULT_PREDICTOR)
 
     args = parser.parse_args()
 
@@ -149,11 +199,23 @@ def main() -> None:
         raise ValueError("--duration must be > 0")
 
     input_file = resolve_input_file(args.file, args.input_folder)
+    log_moves = not args.no_threshold_delta_log
+    drift_monitor = adaptive_threshold_from_args(
+        args,
+        fixed_threshold=args.fixed_threshold,
+        freeze_after_calls=args.freeze_after_calls,
+        log_material_moves=log_moves,
+    )
     run_replay(
         input_file=input_file,
         duration_seconds=args.duration,
         realtime=not args.no_realtime,
         db_path=args.db_path,
+        fixed_threshold=args.fixed_threshold,
+        freeze_after_calls=args.freeze_after_calls,
+        run_mode=args.run_mode,
+        log_material_moves=log_moves,
+        drift_monitor=drift_monitor,
     )
 
 

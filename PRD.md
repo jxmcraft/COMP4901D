@@ -64,8 +64,8 @@ Use this as a self-check before submission; final grading is at instructor discr
 | End-to-end pipeline | Yes: capture → mel → model → threshold → alert → SQLite (`pipeline.py`, `pipeline_predictor.py`). | None if demo runs end-to-end. |
 | Two unsupervised baselines | Yes: convolutional AE + LSTM next-frame predictor. | Run both in evaluation; document comparison. |
 | Drift adaptation **automatically triggered** | **Adaptive threshold** updates continuously from accepted-normal score history (`drift_monitor.py`); no user action required per window. | Strengthen the **write-up**: state explicitly that adaptation is **automatic** (not manual retrain). Optional: log when threshold jumps or add a simple drift statistic so “triggered” is visible in logs or UI. |
-| Throughput, FAR, detection latency **vs static baseline** | Per-window `processing_time_ms` in DB; no built-in **paired** static run. | Add a **fixed-threshold** or **frozen-early-threshold** mode on the **same** replay/live session and tabulate adaptive vs static side-by-side (throughput, alert count/FAR on labeled normal, latency). |
-| **Mid-tier UI** | Console + SQLite only; **no dedicated visualization UI**. | If rubric requires UI for Mid, add a minimal viewer (e.g. Streamlit/plotly or matplotlib window) for scores/thresholds/alerts over time. |
+| Throughput, FAR, detection latency **vs static baseline** | Per-window `processing_time_ms` in DB; **paired static** via `--fixed-threshold` / `--freeze-after-calls` + separate `--db` / `--db-path`, summarized with `metrics_report.py --compare-db`. **Metric definitions:** [§9.1 Metrics catalogue](#91-metrics-catalogue). | Run the **same** WAV/session twice (or two DBs) and capture **metrics_report** output for the report. |
+| **Mid-tier UI** | Streamlit **mel log dashboard** ([`mel_dashboard.py`](audio-anomaly-detection/src/mel_dashboard.py)): tabbed overview (KPIs from [`metrics_report.summarize_db`](audio-anomaly-detection/src/metrics_report.py)), score/threshold/margin charts, latency, alerts, optional second DB compare — see §7.6. | Optional polish: export charts, dual-pane AE vs predictor DBs. |
 
 **Avoid Satisfactory / Failing gaps:** Keep **live** `sounddevice` path working; do not rely on offline files alone for the primary demo unless documenting a deliberate fallback.
 
@@ -114,6 +114,7 @@ Application code lives under **`audio-anomaly-detection/`**. Run scripts with wo
 | Component | Role |
 |-----------|------|
 | [`audio-anomaly-detection/src/db_logger.py`](audio-anomaly-detection/src/db_logger.py) | SQLite table `anomaly_logs`: timestamp, score, threshold, alert flag, `processing_time_ms`. Alerts also print to stdout. |
+| [`audio-anomaly-detection/src/mel_dashboard.py`](audio-anomaly-detection/src/mel_dashboard.py) | Streamlit UI: loads `anomaly_logs`, surfaces the **[§9.1](#91-metrics-catalogue)** summary KPIs (via `summarize_db`), charts (score, threshold, margin, latency, cumulative alerts), optional **compare DB**, CSV export. |
 
 ### 7.7 Offline replay (session / file testing without live mic)
 
@@ -139,16 +140,41 @@ Application code lives under **`audio-anomaly-detection/`**. Run scripts with wo
 | Drift mitigation | Implemented: adaptive threshold; online weight updates optional / not default. |
 | Alerting | Implemented: console + DB flag. |
 | SQLite logging | Implemented: `db_logger.py`. |
-| Throughput / latency / false alarms vs **static baseline** | Latency per window in DB; **Top-tier** needs paired **adaptive vs fixed-threshold** runs (see §6, §10). FAR requires a **labeled protocol** (e.g. replay normal-only clips). |
+| Throughput / latency / false alarms vs **static baseline** | Latency per window in DB; **Top-tier** needs paired **adaptive vs fixed-threshold** runs (see §6, §10). FAR requires a **labeled protocol** (e.g. replay normal-only clips). Full metric list: **[§9.1](#91-metrics-catalogue)**. |
 | ONNX on Pi | Optional; not required for core grade — export path listed as future enhancement. |
 
 ---
 
 ## 9. Metrics and evaluation assumptions
 
-- **Window duration:** 1 s chunks in live and replay pipelines; **minimum detection delay** is on the order of one window plus processing time unless overlapping windows are added later.
-- **Throughput:** Approximate windows/sec ≈ 1 / (mean chunk processing time) when the pipeline is not artificially sleep-limited; replay `--no-realtime` measures pure processing speed.
-- **False alarm rate (FAR):** Not derivable from scores alone. Use controlled replays: e.g. label a WAV as “all normal” and count `is_alert_triggered`; or segment-level labels in a separate file (future).
+### 9.1 Metrics catalogue
+
+All metrics below are computed from SQLite **`anomaly_logs`** unless noted: `timestamp`, `anomaly_score`, `threshold`, `is_alert_triggered`, `processing_time_ms`, optional **`run_mode`**. Implementation: [`metrics_report.py`](audio-anomaly-detection/src/metrics_report.py) `summarize_db()` and the Streamlit [`mel_dashboard.py`](audio-anomaly-detection/src/mel_dashboard.py).
+
+| Metric | Definition | Computation (summary) | Rubric / report use | Limitations |
+|--------|------------|------------------------|---------------------|---------------|
+| **Windows** | Count of logged 1 s chunks | Row count `N` | Session length, throughput denominator | Each row is one chunk; nominal audio duration = **N × 1 s**. |
+| **Alerts** | Windows where `is_alert_triggered` is truthy | Count after normalizing INTEGER/TEXT/BLOB | Detection activity, FAR numerator | Does not distinguish true anomaly vs false alarm without labels. |
+| **Alert rate** | Alerts per window | `alerts / N` | Quick density | Same as above. |
+| **Latency (mean / median / p95 / p99 / max)** | Per-window inference + feature time in ms | Stats on `processing_time_ms` | **Detection latency** (rubric); tail (p99, max) shows worst-case | Includes all pipeline work logged per window, not network. |
+| **Deadline miss fraction** | Share of windows slower than real-time budget | Fraction of rows with `processing_time_ms > 1000` (chunk = **1 s**) | **Real-time feasibility** on Pi / live mic | If fraction > 0, live 1 Hz pacing may fall behind unless chunking changes. |
+| **Throughput (from log timestamps)** | Windows per wall-clock second | `N / (t_last − t_first)` from parsed `timestamp` | Rubric **throughput** when timestamps reflect real capture gaps | **Batched replay** (`--no-realtime`) often commits rows in sub-second bursts → throughput **inflated**; pair with nominal span or processing latency instead. |
+| **Nominal audio span** | Audio time represented by the log | **`N × 1.0` seconds** | Denominator for FAR hint, sanity vs WAV length | Assumes fixed 1 s hop; no overlap. |
+| **Wall span (log)** | Wall time between first and last row timestamps | `t_last − t_first` | Contrast with nominal span for replay vs live | Zero or single timestamp → throughput from timestamps is **n/a**. |
+| **FAR hint (alerts/min)** | Empirical false alarms **if** every window were normal | `(alerts / max(nominal_span_s, wall_span_s)) × 60` when **assume-all-normal** flag set | **FAR** narrative under a **declared protocol** | Only valid if the clip/segment is **actually** normal-only; not ground truth from the model. |
+| **Score mean / std / min / max** | Distribution of `anomaly_score` | NumPy stats on column | Compare runs / environments | AE vs predictor scores are **not** directly comparable across models. |
+| **Mean margin (all / normal-only)** | How far score is above/below threshold | Mean of `anomaly_score − threshold`; **normal-only** restricts to rows where not alerting | Headroom before alert when “normal” | Normal-only is **operational** (not alerted), not human-labeled normal. |
+| **Max consecutive alerts** | Longest streak of alert windows | Run-length on boolean alert | Burstiness, instability | One long burst vs many singles. |
+| **Alert bursts (≥ K)** | Count of **maximal** consecutive alert runs with length ≥ **K** (K = **3** in code) | Run segmentation | “Glitches” vs sustained events | K is fixed for simplicity. |
+| **`run_mode`** | Adaptive vs static tagging | Distinct values in column | Evidence for **paired static baseline** (§6, §10) | Older DBs without column default to adaptive in queries. |
+
+### 9.2 Evaluation protocol (recommended)
+
+- **FAR / false alarms:** Use a WAV you treat as **all normal** (or labeled normal segments); enable the **assume-all-normal** path in `metrics_report.py` or the mel dashboard to print the **FAR hint**; state the protocol explicitly in the report.
+- **Static baseline (Top-tier):** Run the **same** input twice (or two DB paths): adaptive log vs `--fixed-threshold` or `--freeze-after-calls`; compare with `metrics_report.py --compare-db` or the dashboard **Compare DB** field.
+- **Two models:** Run `compare_replay_baselines.py` on the **same** WAV for AE vs predictor side-by-side metrics (scores not comparable as absolute thresholds across models).
+- **Window duration:** 1 s chunks in live and replay; **minimum detection delay** is on the order of one window plus processing time unless overlapping windows are added later.
+- **Throughput interpretation:** For **live** capture, timestamp-derived throughput ≈ 1 window/s. For **`--no-realtime` replay**, prefer **latency stats** and **nominal audio span** over timestamp throughput alone.
 
 ---
 
@@ -159,39 +185,39 @@ Phases are ordered to close gaps in **§6 (Top-tier)** first: **static baseline 
 ### Phase 0 — Documentation and training stability
 
 - [x] PRD (this document) tying brief, rubric ([`judging_criteria.png`](judging_criteria.png)), and code.
-- [ ] Fix `train_predictor.py` post-training save path so predictor training runs end-to-end (indentation bug: `torch.save` / final `print` must align with `os.makedirs` after the epoch loop).
+- [x] `train_predictor.py` saves `weights/predictor.pth` after training (verified end-to-end); optional faster smoke via `--epochs N` (default remains full training schedule in code).
 
 ### Phase 1 — Metrics reporting (supports Top-tier tables)
 
-- [ ] CLI `metrics_report.py`: read SQLite logs, print latency stats (mean/median/p95), throughput estimate, alert counts / empirical FAR on normal-only replays.
+- [x] CLI [`audio-anomaly-detection/src/metrics_report.py`](audio-anomaly-detection/src/metrics_report.py): read SQLite `anomaly_logs`, print latency stats (mean/median/p95), throughput estimate from log timestamps, alert counts, and an empirical FAR **hint** when `--assume-all-normal` (uses nominal **N × 1 s** wall span so batched replays are not inflated by sub-second commit timestamps).
 
 ### Phase 2 — Unsupervised baseline comparison
 
-- [ ] `compare_replay_baselines.py` (or equivalent): run **both** replay pipelines on the **same** WAV, summarize metrics for side-by-side **AE vs predictor** comparison.
+- [x] [`audio-anomaly-detection/src/compare_replay_baselines.py`](audio-anomaly-detection/src/compare_replay_baselines.py): runs **both** replay pipelines on the **same** WAV and prints a side-by-side **AE vs predictor** table (reuses `metrics_report.summarize_db`).
 
 ### Phase 3 — Static baseline comparison (**Top-tier**)
 
-- [ ] Add a **non-adaptive** reference on the same input: e.g. **fixed threshold** (constant or set once from first N windows) or **disable EMA updates** after warmup; log to a second DB or tag run type.
-- [ ] Produce a short table for the report/demo: **adaptive vs static** — throughput (windows/sec), **detection latency** (p50/p95 processing time), **FAR** on labeled normal segments, and alert counts.
+- [x] **Non-adaptive** reference on the same input: live + replay support **`--fixed-threshold`** (constant) or **`--freeze-after-calls N`** (adaptive warmup then **frozen** threshold) on [`pipeline.py`](audio-anomaly-detection/src/pipeline.py), [`pipeline_predictor.py`](audio-anomaly-detection/src/pipeline_predictor.py), and both replay CLIs; rows are tagged with SQLite **`run_mode`** (`adaptive` / `static_fixed` / `static_frozen`) via [`db_logger.py`](audio-anomaly-detection/src/db_logger.py) (migrates older DBs).
+- [x] Short **adaptive vs static** table for reports: `python src/metrics_report.py --db <adaptive.db> --compare-db <static.db> [--assume-all-normal]` prints throughput, p50/p95 latency, and alert counts side-by-side.
 
 ### Phase 4 — Automatic drift adaptation visibility (**Top-tier** narrative)
 
-- [ ] In report or logs: one paragraph + optional log lines stating that **no manual re-calibration** is required for threshold adaptation; optional: log threshold delta or a drift proxy when the adaptive threshold updates materially.
+- [x] Live pipelines print a one-line **automatic adaptation** banner on startup (fully adaptive mode). Adaptive threshold **material moves** log as `[threshold] call=… prev=… now=… delta=… rel=…` when relative change ≥ **5%** or absolute change ≥ **1.0** (tunable on `AdaptiveThreshold`); disable with `--no-threshold-delta-log` on replay/pipelines when comparing runs.
 
 ### Phase 5 — Visualization UI (optional — **Mid-tier** path)
 
-- [ ] If the team targets **Mid-tier**’s “functional UI,” add a minimal dashboard (e.g. Streamlit or live matplotlib) plotting score, threshold, and alerts over time. **Top-tier** does not require this per rubric, but **Failing** cites lack of basic visualization—confirm with course staff whether console+SQLite suffice.
+- [x] **Streamlit** dashboard [`audio-anomaly-detection/src/mel_dashboard.py`](audio-anomaly-detection/src/mel_dashboard.py): tabbed UI (Overview KPIs aligned with **[§9.1](#91-metrics-catalogue)** / `summarize_db`, score/threshold/**margin**, latency + deadline-miss caption, cumulative alerts, optional **compare DB**, CSV export); **Load / refresh** form in the sidebar. Run: `cd audio-anomaly-detection && streamlit run src/mel_dashboard.py` (`streamlit` / `pandas` in [`requirements.txt`](audio-anomaly-detection/requirements.txt)). **Top-tier** still does not require UI per rubric; confirm with course staff if console+SQLite alone suffice for your section.
 
 ### Phase 6 — Drift experiments (operational)
 
-- Document multi-session workflow: train on environment A, test in B via replay; tune `AdaptiveThreshold` parameters (`window_size`, `z_multiplier`, `quantile_guard`, `ema_alpha`) via CLI or constants.
-- Optional: argparse for threshold parameters on `pipeline.py` / `pipeline_predictor.py`.
+- [x] **Multi-session workflow** (see [README — Raspberry Pi repeat flow](README.md#raspberry-pi-repeat-this-flow) and [audio-anomaly-detection — Drift experiments](audio-anomaly-detection/README.md#drift-experiments-phase-6)): record or place **environment A** normal WAVs under `audio-anomaly-detection/data/normal/`, run `train.py` / `train_predictor.py`, then exercise **environment B** (or synthetic stress) by **replaying** a WAV through `replay_recording_realtime*.py` or live mic; compare SQLite runs (`mel_dashboard.py`, `metrics_report.py`) and optional adaptive vs `--freeze-after-calls` / `--fixed-threshold` baselines.
+- [x] **CLI tuning** for [`AdaptiveThreshold`](audio-anomaly-detection/src/drift_monitor.py): shared flags on [`pipeline.py`](audio-anomaly-detection/src/pipeline.py), [`pipeline_predictor.py`](audio-anomaly-detection/src/pipeline_predictor.py), and both replay CLIs — implemented in [`cli_threshold.py`](audio-anomaly-detection/src/cli_threshold.py): `--thr-window`, `--thr-z`, `--thr-min-history`, `--thr-ema`, `--thr-quantile`, `--thr-material-rel`, `--thr-material-abs` (defaults preserve prior AE vs predictor presets).
 
 ### Phase 7 — Optional deployment (ONNX / Pi)
 
 - Export models to ONNX and validate inference with `onnxruntime`, or document as explicit future work if timeboxed.
 
-**Note:** Apply Phases 0–4 code changes in agent mode (or locally) when non-markdown edits are permitted; this PRD documents the intended deliverables.
+**Note:** Apply Phases 0–6 code changes in agent mode (or locally) when non-markdown edits are permitted; this PRD documents the intended deliverables.
 
 ---
 

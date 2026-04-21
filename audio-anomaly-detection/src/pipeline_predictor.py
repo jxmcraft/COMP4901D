@@ -1,3 +1,4 @@
+import argparse
 import queue
 import time
 
@@ -5,6 +6,7 @@ import sounddevice as sd
 import torch
 import torch.nn as nn
 
+from cli_threshold import DEFAULT_PREDICTOR, adaptive_threshold_from_args, register_threshold_argument_group
 from db_logger import DBLogger
 from drift_monitor import AdaptiveThreshold
 from features import extract_mel_spectrogram, pad_or_truncate_spectrogram
@@ -39,17 +41,28 @@ def load_predictor_model(device: torch.device) -> MelFramePredictor | None:
         return None
 
 
-def build_drift_monitor() -> AdaptiveThreshold:
-    return AdaptiveThreshold(
-        window_size=50,
-        z_multiplier=1.5,
-        min_history=6,
-        ema_alpha=0.45,
-        quantile_guard=0.95,
-    )
+def _infer_run_mode(
+    fixed_threshold: float | None,
+    freeze_after_calls: int | None,
+    run_mode: str | None,
+) -> str:
+    if run_mode is not None:
+        return run_mode
+    if fixed_threshold is not None:
+        return "static_fixed"
+    if freeze_after_calls is not None:
+        return "static_frozen"
+    return "adaptive"
 
 
-def run_pipeline() -> None:
+def run_pipeline(
+    db_path: str = "logs_predictor.db",
+    fixed_threshold: float | None = None,
+    freeze_after_calls: int | None = None,
+    run_mode: str | None = None,
+    log_material_moves: bool = True,
+    drift_monitor: AdaptiveThreshold | None = None,
+) -> None:
     print("Loading Real-Time Prediction-Error Pipeline...")
 
     device = torch.device("cpu")
@@ -58,10 +71,28 @@ def run_pipeline() -> None:
     if model is None:
         return
 
+    mode = _infer_run_mode(fixed_threshold, freeze_after_calls, run_mode)
+    if mode == "adaptive":
+        print(
+            "Drift handling: automatic adaptive thresholding from accepted-normal score history "
+            "(no manual recalibration per window).",
+            flush=True,
+        )
+
     criterion = nn.MSELoss()
 
-    drift_monitor = build_drift_monitor()
-    db = DBLogger("logs_predictor.db")
+    if drift_monitor is None:
+        drift_monitor = AdaptiveThreshold(
+            window_size=50,
+            z_multiplier=1.5,
+            min_history=6,
+            ema_alpha=0.45,
+            quantile_guard=0.95,
+            fixed_threshold=fixed_threshold,
+            freeze_after_calls=freeze_after_calls,
+            log_material_moves=log_material_moves,
+        )
+    db = DBLogger(db_path)
 
     print("Starting audio capture... Press Ctrl+C to stop.")
 
@@ -91,7 +122,7 @@ def run_pipeline() -> None:
                 is_anomaly, current_threshold = drift_monitor.update_and_check(anomaly_score)
 
                 processing_time_ms = (time.time() - start_time) * 1000
-                db.log_event(anomaly_score, current_threshold, is_anomaly, processing_time_ms)
+                db.log_event(anomaly_score, current_threshold, is_anomaly, processing_time_ms, run_mode=mode)
 
                 if not is_anomaly:
                     print(
@@ -104,4 +135,48 @@ def run_pipeline() -> None:
 
 
 if __name__ == "__main__":
-    run_pipeline()
+    parser = argparse.ArgumentParser(description="Live mic prediction-error anomaly pipeline.")
+    parser.add_argument("--db", type=str, default="logs_predictor.db", help="SQLite path for anomaly_logs.")
+    static = parser.add_mutually_exclusive_group()
+    static.add_argument(
+        "--fixed-threshold",
+        type=float,
+        default=None,
+        help="Non-adaptive: constant threshold for scoring.",
+    )
+    static.add_argument(
+        "--freeze-after-calls",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Adaptive warmup for N windows, then freeze threshold (static-frozen baseline).",
+    )
+    parser.add_argument(
+        "--run-mode",
+        type=str,
+        default=None,
+        choices=("adaptive", "static_fixed", "static_frozen"),
+        help="Override run_mode stored in SQLite (default: inferred).",
+    )
+    parser.add_argument(
+        "--no-threshold-delta-log",
+        action="store_true",
+        help="Disable [threshold] material move log lines.",
+    )
+    register_threshold_argument_group(parser, DEFAULT_PREDICTOR)
+    args = parser.parse_args()
+    log_moves = not args.no_threshold_delta_log
+    drift_monitor = adaptive_threshold_from_args(
+        args,
+        fixed_threshold=args.fixed_threshold,
+        freeze_after_calls=args.freeze_after_calls,
+        log_material_moves=log_moves,
+    )
+    run_pipeline(
+        db_path=args.db,
+        fixed_threshold=args.fixed_threshold,
+        freeze_after_calls=args.freeze_after_calls,
+        run_mode=args.run_mode,
+        log_material_moves=log_moves,
+        drift_monitor=drift_monitor,
+    )
