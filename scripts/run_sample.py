@@ -39,7 +39,7 @@ def main() -> int:
         cmd = [
             sys.executable,
             "-m",
-            "anomaly_monitor.main",
+            "mfcc_pipeline.main",
             "--wav",
             str(wav),
             "--db",
@@ -50,7 +50,7 @@ def main() -> int:
             "120",
             "--force-train",
         ]
-        env = {**__import__("os").environ, "PYTHONPATH": str(ROOT)}
+        env = {**__import__("os").environ, "PYTHONPATH": str(ROOT / "src")}
         r = subprocess.run(cmd, cwd=str(ROOT), env=env)
         return int(r.returncode)
 

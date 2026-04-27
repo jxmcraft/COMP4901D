@@ -20,6 +20,12 @@ audio-anomaly-detection/weights/
 audio-anomaly-detection/data/normal/*.wav
 audio-anomaly-detection/data/anomalous/*.wav
 
+# Audio files (training and testing)
+audio/training_audio/*.wav
+audio/testing_audio/*.wav
+!audio/training_audio/.gitkeep
+!audio/testing_audio/.gitkeep
+
 # Browser uploads (keep folder via .gitkeep)
 data/training/uploads/*
 !data/training/uploads/.gitkeep
