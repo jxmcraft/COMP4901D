@@ -24,6 +24,8 @@ Microphone / WAV
     ↓
 [Adaptation] — Fine-tune models if drift detected
     ↓
+[Online Updates] — Optional incremental updates from safe live windows
+    ↓
 [Metrics Logger] — SQLite + Streamlit dashboard
 ```
 
@@ -202,6 +204,14 @@ TRAINING_DATA_DIR = "audio/training_audio"
 - `--max-windows N` — Stop after N windows (useful for testing)
 - `--wall-clock` — Pace output to real-time (1 window/sec)
 - `--device <cpu|cuda>` — Compute device
+
+### Adaptation
+- `--threshold-adaptation` / `--no-threshold-adaptation` — Toggle the rolling adaptive thresholds in the alert manager
+- `--online-updates` / `--no-online-updates` — Toggle independent incremental updates for the AE and PEM
+- `--online-update-mode inline|batch` — Update immediately or queue a batch for later flushing
+- `--online-update-every-windows N` — Schedule updates every N live windows
+- `--online-update-every-seconds N` — Schedule updates every N seconds
+- `--online-update-learning-rate LR` — Fine-tuning step size for online updates
 
 ### Thresholding
 - `--thr-fixed <float>` — Use fixed threshold (disables adaptation)

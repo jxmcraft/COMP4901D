@@ -77,6 +77,11 @@ COMP4901D/
 - EMA-based threshold (Mel) or KS test (MFCC)
 - Adapts to environment changes without retraining
 
+✅ **Independent Online Updates**
+- Separate from threshold adaptation
+- Incremental AE and PEM fine-tuning from safe live windows
+- Configurable update cadence, learning rate, and drift-triggered updates
+
 ✅ **System Metrics**
 - Throughput (windows/sec)
 - Latency (P95 inference time)

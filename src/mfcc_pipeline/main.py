@@ -20,6 +20,7 @@ from mfcc_pipeline.drift_detector import DriftDetector
 from mfcc_pipeline.feature_extractor import FeatureExtractor
 from mfcc_pipeline.inference_engine import InferenceEngine
 from mfcc_pipeline.metrics_logger import MetricsLogger
+from mfcc_pipeline.online_updates import OnlineUpdateConfig, OnlineUpdateManager
 from mfcc_pipeline.models import (
     Autoencoder,
     PredictionModel,
@@ -168,7 +169,9 @@ def _calibrate_baseline(
 def run_loop(
     wav_path: Optional[Path],
     use_mic: bool,
-    baseline: bool,
+    threshold_adaptation: bool,
+    online_updates: bool,
+    online_update_config: OnlineUpdateConfig,
     max_windows: Optional[int],
     db_path: Path,
     model_dir: Path,
@@ -191,12 +194,17 @@ def run_loop(
     extractor._count = extractor_fit._count
 
     engine = InferenceEngine(ae, pem, device=device)
-    drift = DriftDetector(enabled=not baseline)
+    drift = DriftDetector(enabled=threshold_adaptation or online_updates)
     alerts = AlertManager(db_path=db_path)
     metrics = MetricsLogger(db_path=db_path)
     adapt = Adaptation(ae, pem, device=device)
+    online_update_mgr = (
+        OnlineUpdateManager(ae, pem, device=device, config_=online_update_config)
+        if online_updates
+        else None
+    )
 
-    if baseline:
+    if not threshold_adaptation:
         alerts.set_baseline_mode(True)
         # WAV: use a dedicated capture for calibration so the main stream still starts at file start.
         if wav_path and not use_mic:
@@ -219,7 +227,7 @@ def run_loop(
     )
     capture.start()
 
-    if baseline and use_mic:
+    if not threshold_adaptation and use_mic:
         ae_cal, pem_cal = _calibrate_baseline(
             capture, extractor, engine, config.THRESH_WINDOW
         )
@@ -238,7 +246,7 @@ def run_loop(
             raw = extractor.extract(w)
             x = extractor.normalise(raw)
 
-            if not baseline:
+            if drift.enabled:
                 drift.update(x)
 
             ae_s, pem_s = engine.compute_scores(x)
@@ -250,22 +258,18 @@ def run_loop(
                 drift.record_would_alert(ae_al, pem_al)
             drift.tick_perf_mon()
 
+            drift_event = drift.consume_drift_event()
+
             if not suppress:
                 if ae_al:
                     metrics.record_alert("ae")
                 if pem_al:
                     metrics.record_alert("pem")
 
-            if (
-                not baseline
-                and not suppress
-                and not ae_al
-                and not pem_al
-                and window_id >= config.BURN_IN_WINDOWS
-            ):
+            if drift.enabled and not suppress and not ae_al and not pem_al and window_id >= config.BURN_IN_WINDOWS:
                 extractor.update_norm(raw)
 
-            if drift.consume_drift_event():
+            if drift_event:
                 ks_stat, ks_p = drift.get_last_ks()
                 degraded = drift.get_degraded_models()
                 buf = drift.get_normal_buffer()
@@ -281,6 +285,17 @@ def run_loop(
                 drift.reset_after_adaptation()
                 engine.reset_history()
 
+            if online_update_mgr is not None:
+                online_updated = online_update_mgr.observe(
+                    x,
+                    ae_s,
+                    pem_s,
+                    safe_sample=not suppress and not ae_al and not pem_al,
+                    drift_signal=drift_event,
+                )
+                if online_updated:
+                    engine.reset_history()
+
             lat = time.time() - t0
             metrics.record_window(lat)
             metrics.maybe_log()
@@ -290,6 +305,8 @@ def run_loop(
     except KeyboardInterrupt:
         pass
     finally:
+        if online_update_mgr is not None:
+            online_update_mgr.flush()
         metrics.maybe_log(force=True)
         metrics.close()
         alerts.close()
@@ -321,6 +338,99 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Static thresholds, no drift adaptation",
     )
+    p.add_argument(
+        "--threshold-adaptation",
+        dest="threshold_adaptation",
+        action="store_true",
+        default=True,
+        help="Enable adaptive thresholds in the alert manager (default)",
+    )
+    p.add_argument(
+        "--no-threshold-adaptation",
+        dest="threshold_adaptation",
+        action="store_false",
+        help="Use fixed thresholds after calibration",
+    )
+    p.add_argument(
+        "--online-updates",
+        dest="online_updates",
+        action="store_true",
+        default=False,
+        help="Enable incremental model updates from safe live samples",
+    )
+    p.add_argument(
+        "--no-online-updates",
+        dest="online_updates",
+        action="store_false",
+        help="Disable live incremental updates",
+    )
+    p.add_argument(
+        "--online-update-mode",
+        choices=("inline", "batch"),
+        default=config.ONLINE_UPDATE_MODE,
+        help="Run updates immediately or queue them for batch execution",
+    )
+    p.add_argument(
+        "--online-update-every-windows",
+        type=int,
+        default=config.ONLINE_UPDATE_EVERY_WINDOWS,
+        help="Trigger online updates every N live windows (0 disables window-based updates)",
+    )
+    p.add_argument(
+        "--online-update-every-seconds",
+        type=float,
+        default=config.ONLINE_UPDATE_EVERY_SECONDS,
+        help="Trigger online updates every N seconds (0 disables time-based updates)",
+    )
+    p.add_argument(
+        "--online-update-learning-rate",
+        type=float,
+        default=config.ONLINE_UPDATE_LR,
+        help="Learning rate for online AE/PEM fine-tuning",
+    )
+    p.add_argument(
+        "--online-update-buffer-size",
+        type=int,
+        default=config.ONLINE_UPDATE_BUFFER_SIZE,
+        help="Sliding buffer size for safe live samples",
+    )
+    p.add_argument(
+        "--online-update-min-buffer-size",
+        type=int,
+        default=config.ONLINE_UPDATE_MIN_BUFFER_SIZE,
+        help="Minimum buffered samples required before updating",
+    )
+    p.add_argument(
+        "--online-update-safe-sigma",
+        type=float,
+        default=config.ONLINE_UPDATE_SAFE_SIGMA,
+        help="Sigma multiplier for the online-update safety threshold",
+    )
+    p.add_argument(
+        "--online-update-warmup-samples",
+        type=int,
+        default=config.ONLINE_UPDATE_WARMUP_SAMPLES,
+        help="Number of initial safe samples to accept before safety filtering",
+    )
+    p.add_argument(
+        "--online-update-batch-trigger-size",
+        type=int,
+        default=config.ONLINE_UPDATE_BATCH_TRIGGER_SIZE,
+        help="Minimum buffered samples required to flush a queued batch update",
+    )
+    p.add_argument(
+        "--online-update-on-drift",
+        dest="online_update_on_drift",
+        action="store_true",
+        default=config.ONLINE_UPDATE_ON_DRIFT,
+        help="Allow drift confirmation to trigger an online update",
+    )
+    p.add_argument(
+        "--no-online-update-on-drift",
+        dest="online_update_on_drift",
+        action="store_false",
+        help="Ignore drift confirmation for online updates",
+    )
     p.add_argument("--db", type=Path, default=Path(config.DB_PATH))
     p.add_argument("--model-dir", type=Path, default=Path("saved_models/mfcc"))
     p.add_argument("--max-windows", type=int, default=None)
@@ -332,6 +442,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     p.add_argument("--device", default="cpu")
     args = p.parse_args(argv)
+
+    if args.baseline:
+        args.threshold_adaptation = False
+        args.online_updates = False
 
     if args.train_only:
         if args.wav is None:
@@ -358,11 +472,30 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     device = torch.device(args.device)
+    online_update_config = OnlineUpdateConfig(
+        enabled=args.online_updates,
+        buffer_size=args.online_update_buffer_size,
+        min_buffer_size=args.online_update_min_buffer_size,
+        score_window=config.ONLINE_UPDATE_SCORE_WINDOW,
+        update_every_windows=args.online_update_every_windows,
+        update_every_seconds=args.online_update_every_seconds,
+        learning_rate=args.online_update_learning_rate,
+        ae_epochs=config.ONLINE_UPDATE_AE_EPOCHS,
+        pem_epochs=config.ONLINE_UPDATE_PEM_EPOCHS,
+        batch_size=config.ONLINE_UPDATE_BATCH_SIZE,
+        safe_sigma=args.online_update_safe_sigma,
+        warmup_samples=args.online_update_warmup_samples,
+        batch_trigger_size=args.online_update_batch_trigger_size,
+        trigger_on_drift=args.online_update_on_drift,
+        update_mode=args.online_update_mode,
+    )
     try:
         run_loop(
             wav_path=args.wav,
             use_mic=args.mic,
-            baseline=args.baseline,
+            threshold_adaptation=args.threshold_adaptation,
+            online_updates=args.online_updates,
+            online_update_config=online_update_config,
             max_windows=args.max_windows,
             db_path=args.db,
             model_dir=args.model_dir,
