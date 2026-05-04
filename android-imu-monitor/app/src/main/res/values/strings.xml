@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IMU Anomaly Monitor</string>
+    <string name="status_label">Status</string>
+    <string name="score_label">PEM Score</string>
+    <string name="threshold_label">Adaptive Threshold</string>
+    <string name="initializing">Initializing...</string>
+    <string name="normal">✓ Normal</string>
+    <string name="anomaly">🚨 ANOMALY DETECTED!</string>
+</resources>
+

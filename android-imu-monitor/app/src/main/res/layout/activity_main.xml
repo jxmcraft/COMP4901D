@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- Header -->
+        <TextView
+            android:id="@+id/headerText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="IMU Anomaly Detector"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_dark"
+            android:layout_marginBottom="16dp" />
+
+        <!-- Status Panel -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="100dp"
+            android:background="@color/white"
+            android:layout_marginBottom="16dp"
+            android:elevation="4dp">
+
+            <TextView
+                android:id="@+id/statusText"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:text="Initializing..."
+                android:textSize="18sp"
+                android:textColor="@color/text_dark"
+                android:gravity="center"
+                android:padding="16dp" />
+
+        </FrameLayout>
+
+        <!-- Score Display -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="8dp">
+
+            <TextView
+                android:id="@+id/scoreText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Score: 0.0000"
+                android:textSize="16sp"
+                android:textColor="@color/text_dark"
+                android:background="@color/white"
+                android:padding="12dp"
+                android:elevation="2dp" />
+
+        </LinearLayout>
+
+        <!-- Threshold Display -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="24dp">
+
+            <TextView
+                android:id="@+id/thresholdText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Threshold: 0.0000"
+                android:textSize="16sp"
+                android:textColor="@color/text_light"
+                android:background="@color/white"
+                android:padding="12dp"
+                android:elevation="2dp" />
+
+        </LinearLayout>
+
+        <!-- Recording Section -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="📊 Data Recording for Training"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_dark"
+            android:layout_marginBottom="8dp" />
+
+        <!-- Recording Status -->
+        <TextView
+            android:id="@+id/recordingStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ready to record. Tap a button below to start."
+            android:textSize="12sp"
+            android:textColor="@color/text_light"
+            android:background="@color/white"
+            android:padding="12dp"
+            android:layout_marginBottom="12dp"
+            android:elevation="2dp" />
+
+        <!-- Recording Buttons -->
+        <LinearLayout
+            android:id="@+id/recordingContainerLayout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginBottom="24dp">
+
+            <!-- Still Button -->
+            <Button
+                android:id="@+id/stillButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="📱 Record: Phone Still"
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp"
+                android:backgroundTint="@color/primary"
+                android:textColor="@color/white" />
+
+            <!-- Walking Button -->
+            <Button
+                android:id="@+id/walkingButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="🚶 Record: Walking"
+                android:textSize="14sp"
+                android:layout_marginBottom="8dp"
+                android:backgroundTint="@color/primary"
+                android:textColor="@color/white" />
+
+            <!-- Scrolling Button -->
+            <Button
+                android:id="@+id/scrollingButton"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:text="📜 Record: Scrolling"
+                android:textSize="14sp"
+                android:backgroundTint="@color/primary"
+                android:textColor="@color/white" />
+
+        </LinearLayout>
+
+        <!-- Instructions -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="📋 Instructions:\n1. Tap a button to start recording (takes 5-10 min per activity)\n2. Perform the activity normally\n3. Tap the button again to stop\n4. Files saved to: /sdcard/Android/data/com.anomaly.imu/files/imu_recordings/\n\n💻 On your computer:\n• Connect phone via USB\n• Run: adb pull /sdcard/Android/data/com.anomaly.imu/files/imu_recordings/\n• Merge CSVs and train with: scripts/imu_train.py"
+            android:textSize="11sp"
+            android:textColor="@color/text_light"
+            android:background="@color/white"
+            android:padding="12dp"
+            android:elevation="2dp" />
+
+    </LinearLayout>
+
+</ScrollView>
+

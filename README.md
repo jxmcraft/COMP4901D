@@ -1,6 +1,6 @@
-# COMP4901D — Real-time Audio Anomaly Monitoring
+# COMP4901D — Real-time Anomaly Detection Platform
 
-Real-time streaming anomaly detection for audio with **drift adaptation**, **two unsupervised baselines**, and comprehensive **system metrics** (throughput, latency, false alarm rate).
+Real-time streaming anomaly detection across **audio** and **IMU sensors** with **drift adaptation**, **unsupervised learning**, and **mobile deployment**.
 
 **🚀 START HERE:** [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)  
 **📚 Full Documentation:** [docs/README.md](docs/README.md)  
@@ -10,12 +10,14 @@ Real-time streaming anomaly detection for audio with **drift adaptation**, **two
 
 ## Choose Your Stack
 
-| Stack | Best For | Features |
-|-------|----------|----------|
-| **Mel Pipeline** | Production, Raspberry Pi, grading | Log-mel spectrograms, Conv2D AE + LSTM predictor, EMA threshold |
-| **MFCC Pipeline** | Research, detailed analysis, interactive UI | MFCC features, MLP AE + GRU PEM, KS drift detection |
+| Stack | Best For | Input | Features |
+|-------|----------|-------|----------|
+| **Mel Pipeline** | Production, Raspberry Pi, grading | Audio (microphone/WAV) | Log-mel spectrograms, Conv2D AE + LSTM predictor, EMA threshold |
+| **MFCC Pipeline** | Research, detailed analysis, interactive UI | Audio (microphone/WAV) | MFCC features, MLP AE + GRU PEM, KS drift detection |
+| **IMU Pipeline** | Mobile/embedded, on-device learning | IMU (accelerometer+gyro) | Time-domain statistics, GRU PEM only, adaptive z-score threshold, **PyTorch Mobile** |
 
-Both stacks implement the full pipeline: **Capture → Features → Inference → Threshold → Alert → Log** with automatic drift adaptation.
+Audio stacks implement: **Capture → Features → Inference → Threshold → Alert → Log** with automatic drift adaptation.  
+IMU stack adds: **On-device online updates**, **TorchScript export**, **Kotlin Android app**.
 
 ---
 
@@ -43,23 +45,40 @@ PYTHONPATH=src python scripts/run_sample.py
 
 ```
 COMP4901D/
-├── docs/                    # Full documentation hub
+├── docs/
 │   ├── README.md           # Documentation navigation & overview
 │   ├── GETTING_STARTED.md  # Setup guide & first run
 │   ├── ARCHITECTURE.md     # System design & data flow
 │   ├── CONCEPTS.md         # Vocabulary, frameworks, learning path
 │   ├── PRD.md              # Grading rubric & requirements
-│   ├── project_description.md  # Course brief
-│   ├── mel_pipeline_reference.md    # Mel pipeline guide
-│   ├── mfcc_pipeline_reference.md   # MFCC pipeline guide
+│   ├── project_description.md     # Course brief
+│   ├── mel_pipeline_reference.md  # Mel pipeline guide
+│   ├── mfcc_pipeline_reference.md # MFCC pipeline guide
+│   ├── IMU docs: IMU_docs/README.md  # IMU pipeline guide (NEW)
 │   └── INDEX.md            # Document index by topic
 ├── src/
-│   ├── mel_pipeline/       # Mel-based anomaly detection
-│   └── mfcc_pipeline/      # MFCC-based anomaly detection
-├── scripts/                # Utility scripts (run_sample.py, etc.)
-├── tests/                  # Test suite
-├── audio/                  # Training & test audio data
-├── saved_models/           # Model checkpoints (mel/ and mfcc/)
+│   ├── mel_pipeline/       # Mel-based audio anomaly detection
+│   ├── mfcc_pipeline/      # MFCC-based audio anomaly detection
+│   └── imu_pipeline/       # IMU anomaly detection (NEW)
+├── scripts/
+│   ├── run_sample.py
+│   ├── imu_train.py        # Train PEM on IMU data (NEW)
+│   ├── imu_export_model.py # Export to mobile (NEW)
+│   └── generate_synthetic_imu.py   # Generate test data (NEW)
+├── android-imu-monitor/    # Kotlin Android app (NEW)
+│   ├── app/
+│   ├── build.gradle.kts
+│   ├── settings.gradle.kts
+│   └── README.md
+├── tests/                  # Test suite (with IMU tests)
+├── audio/                  # Training & test data
+│   ├── training_audio/     # Audio files
+│   ├── imu_training/       # IMU CSV files (NEW)
+│   └── testing_audio/      # Test audio files
+├── saved_models/           # Model checkpoints
+│   ├── mel/                # Mel models
+│   ├── mfcc/               # MFCC models
+│   └── imu/                # IMU models (NEW)
 ├── pyproject.toml          # Python package config
 ├── Makefile                # Common commands
 └── requirements.txt        # Dependencies

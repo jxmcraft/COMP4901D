@@ -58,6 +58,7 @@ Welcome to the COMP4901D documentation. Start here to find what you need.
 ### Stack-Specific References
 - **[mel_pipeline_reference.md](mel_pipeline_reference.md)** — Mel pipeline architecture, directory structure, typical workflow, config options, CLI arguments, database schema, drift experiments, troubleshooting
 - **[mfcc_pipeline_reference.md](mfcc_pipeline_reference.md)** — MFCC pipeline architecture, directory structure, typical workflow, config options, CLI arguments, database schema, fine-tuning, troubleshooting
+- **IMU pipeline documentation (centralized)**: `../IMU_docs/` — IMU pipeline reference and Android app guide
 
 ### Navigation
 - **[INDEX.md](INDEX.md)** — Document index by use case and topic

@@ -40,7 +40,7 @@ Documentation = "https://github.com/your-repo/comp4901d#readme"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-packages = ["mel_pipeline", "mfcc_pipeline"]
+packages = ["mel_pipeline", "mfcc_pipeline", "imu_pipeline"]
 
 [tool.black]
 line-length = 100
